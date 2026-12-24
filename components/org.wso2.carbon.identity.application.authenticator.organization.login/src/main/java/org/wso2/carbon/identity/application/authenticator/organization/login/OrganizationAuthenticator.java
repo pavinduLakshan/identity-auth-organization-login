@@ -118,6 +118,9 @@ import static org.wso2.carbon.identity.application.authenticator.organization.lo
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.INVALID_ORGANIZATION_HANDLE_ERROR_KEY;
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.INVALID_ORGANIZATION_NAME_ERROR_KEY;
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.LOGIN_HINT_PARAMETER;
+import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.OAUTH2_ERROR_DESCRIPTION_PARAM;
+import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.OAUTH2_ERROR_PARAM;
+import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.OAUTH2_ERROR_URI_PARAM;
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.OIDC_CLAIM_DIALECT_URL;
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.ORGANIZATION_ATTRIBUTE;
 import static org.wso2.carbon.identity.application.authenticator.organization.login.constant.AuthenticatorConstants.ORGANIZATION_DISCOVERY_TYPE;
@@ -284,7 +287,12 @@ public class OrganizationAuthenticator extends OpenIDConnectAuthenticator {
         // Check if the "organizationLoginFailure" property in the context,
         // when added in shared application client exception check.
         if (!context.getProperties().containsKey(ORGANIZATION_LOGIN_FAILURE)) {
-            super.processAuthenticationResponse(request, response, context);
+            try {
+                super.processAuthenticationResponse(request, response, context);
+            } catch (AuthenticationFailedException e) {
+                propagateOrganizationLoginError(request, context);
+                throw e;
+            }
 
             // Check if the resident organization can be resolved via user attributes from federated response.
             // If not, set the user organization in the user attributes to be used by downstream services.
@@ -307,6 +315,49 @@ public class OrganizationAuthenticator extends OpenIDConnectAuthenticator {
         }
 
         return false;
+    }
+
+    /**
+     * Copy the OAuth 2.0 error details returned by the sub-organization on the authorization callback into the
+     * authentication context, so that the framework can propagate them back to the application instead of a
+     * generic authentication error.
+     *
+     * @param request The authorization callback request received from the sub-organization.
+     * @param context The authentication context.
+     */
+    private void propagateOrganizationLoginError(HttpServletRequest request, AuthenticationContext context) {
+
+        String error = request.getParameter(OAUTH2_ERROR_PARAM);
+        if (StringUtils.isBlank(error)) {
+            return;
+        }
+        context.setProperty(FrameworkConstants.AUTH_ERROR_CODE, error);
+
+        String errorDescription = request.getParameter(OAUTH2_ERROR_DESCRIPTION_PARAM);
+        if (StringUtils.isNotBlank(errorDescription)) {
+            context.setProperty(FrameworkConstants.AUTH_ERROR_MSG, errorDescription);
+        }
+
+        String errorUri = request.getParameter(OAUTH2_ERROR_URI_PARAM);
+        if (StringUtils.isNotBlank(errorUri)) {
+            context.setProperty(FrameworkConstants.AUTH_ERROR_URI, errorUri);
+        }
+
+        if (log.isDebugEnabled()) {
+            log.debug("Propagated the error returned from the organization login flow. error: " +
+                    sanitizeForLog(error) + ", error_description: " + sanitizeForLog(errorDescription));
+        }
+    }
+
+    /**
+     * Remove the CR/LF characters from a request originated value, so that it cannot forge additional log entries.
+     *
+     * @param value The value to be written to a log entry.
+     * @return The value without the CR/LF characters.
+     */
+    private String sanitizeForLog(String value) {
+
+        return value == null ? null : value.replaceAll("[\r\n]", StringUtils.EMPTY);
     }
 
     @Override
